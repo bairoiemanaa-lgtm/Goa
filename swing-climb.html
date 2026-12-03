@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Swing Climb</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<style>
+:root{--bg:#0c1224;--ink:#f2f5ff;--dim:#8d97b8;--acc:#ffb703;--acc2:#3ddcff;--card:#182042;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:600 15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;left:0;right:0;display:flex;justify-content:space-between;align-items:flex-start;padding:10px 16px;pointer-events:none}
+#top{top:0;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+#bot{bottom:0;align-items:flex-end;padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+.pill{background:rgba(12,18,36,.65);border-radius:12px;padding:6px 12px;font-size:18px;min-width:84px;text-align:center}
+.pill small{display:block;font-size:11px;color:var(--dim);font-weight:500}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+.small{pointer-events:auto;background:rgba(12,18,36,.65);border-radius:12px;padding:10px 14px}
+#hold{pointer-events:auto;width:118px;height:118px;border-radius:50%;background:var(--acc);color:#241a00;font-weight:800;font-size:15px;box-shadow:0 0 0 6px rgba(255,183,3,.25);touch-action:none}
+#hold.on{background:var(--acc2);box-shadow:0 0 0 10px rgba(61,220,255,.3)}
+#ptr{position:fixed;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid var(--acc2);border-radius:50%;display:none;pointer-events:none}
+#ptr:after{content:"";position:absolute;inset:11px;background:var(--acc2);border-radius:50%}
+#dot{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;background:#fff;border-radius:50%;opacity:.7;pointer-events:none}
+#toast{position:fixed;left:50%;top:22%;transform:translateX(-50%);background:rgba(12,18,36,.8);padding:8px 14px;border-radius:12px;opacity:0;transition:opacity .2s;pointer-events:none;text-align:center}
+.ov{position:fixed;inset:0;background:rgba(12,18,36,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(16px + env(safe-area-inset-top,0px)) 20px calc(16px + env(safe-area-inset-bottom,0px));text-align:center}
+.ov h1{margin:0;font-size:34px;letter-spacing:-.5px}
+.ov p{margin:0;color:var(--dim);max-width:520px;font-weight:500}
+.modes{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.mode{background:var(--card);border-radius:14px;padding:12px 16px;min-width:130px;border:2px solid transparent}
+.mode.sel{border-color:var(--acc)}
+.mode:disabled{opacity:.45;cursor:default}
+.mode small{display:block;color:var(--dim);font-weight:500;font-size:12px}
+.go{background:var(--acc);color:#241a00;font-weight:800;font-size:18px;padding:14px 28px;border-radius:14px}
+.tog{background:var(--card);padding:8px 12px;border-radius:10px;font-size:13px}
+.row{display:flex;gap:8px}
+.hide{display:none!important}
+</style></head><body>
+<canvas id="c"></canvas><div id="dot"></div><div id="ptr"></div><div id="toast"></div>
+<div class="hud" id="top">
+ <div class="pill"><span id="ht">0.0</span> m<small>height</small></div>
+ <div class="pill"><span id="tm">0.0</span> s<small>time</small></div>
+ <button class="small" id="reset">Respawn</button>
+</div>
+<div class="hud" id="bot">
+ <button class="small" id="swing">Swing (test)</button>
+ <button id="hold">HOLD<br>TO AIM</button>
+</div>
+<div class="ov" id="menu">
+ <h1>Swing Climb</h1>
+ <p>Climb the spiral to the glowing orb. Hold the big button and tilt your phone to aim the camera. Let go, then swing your phone to push off.</p>
+ <div class="modes">
+  <button class="mode sel">1 phone<small>playable now</small></button>
+  <button class="mode" disabled>2 phones<small>coming next</small></button>
+  <button class="mode" disabled>2 players<small>coming next</small></button>
+ </div>
+ <div class="row"><button class="tog" id="ix">Aim X: normal</button><button class="tog" id="iy">Aim Y: normal</button></div>
+ <button class="go" id="start">Enable motion and play</button>
+ <p id="note"></p>
+</div>
+<div class="ov hide" id="win"><h1>You made it!</h1><p id="wt"></p><button class="go" id="again">Play again</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const R=new THREE.WebGLRenderer({canvas:$('c'),antialias:false});
+R.setPixelRatio(Math.min(devicePixelRatio||1,2));
+const S=new THREE.Scene();S.background=new THREE.Color(0x86bfff);S.fog=new THREE.Fog(0x86bfff,35,150);
+const cam=new THREE.PerspectiveCamera(72,1,.1,300);cam.rotation.order='YXZ';
+S.add(new THREE.HemisphereLight(0xffffff,0x40506a,1.05));
+const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(20,50,10);S.add(sun);
+function size(){R.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+
+// ---- world
+const boxes=[];
+function box(x,top,z,w,h,d,col){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:col}));
+  m.position.set(x,top-h/2,z);S.add(m);
+  boxes.push({x0:x-w/2,x1:x+w/2,z0:z-d/2,z1:z+d/2,top:top,bot:top-h});
+}
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(500,500),new THREE.MeshLambertMaterial({color:0x4aa36b}));
+ground.rotation.x=-Math.PI/2;S.add(ground);
+const N=14,RAD=9,cols=[0xff6b6b,0xffb703,0x3ddcff,0xb388ff,0x7bed9f];
+let goal;
+for(let i=0;i<N;i++){
+  const a=i*.55,top=.9+i*1.4;
+  box(Math.cos(a)*RAD,top,Math.sin(a)*RAD,4,1,4,cols[i%cols.length]);
+  if(i===N-1){
+    goal=new THREE.Mesh(new THREE.SphereGeometry(.7,16,12),new THREE.MeshBasicMaterial({color:0xffe66d}));
+    goal.position.set(Math.cos(a)*RAD,top+1.6,Math.sin(a)*RAD);S.add(goal);
+  }
+}
+for(let i=0;i<40;i++){ // scenery pillars far away
+  const a=Math.random()*6.28,r=40+Math.random()*80,h=4+Math.random()*18;
+  const m=new THREE.Mesh(new THREE.BoxGeometry(5,h,5),new THREE.MeshLambertMaterial({color:0x6b7fa8}));
+  m.position.set(Math.cos(a)*r,h/2,Math.sin(a)*r);S.add(m);
+}
+
+// ---- state
+const p=new THREE.Vector3(),v=new THREE.Vector3();
+let yaw,pitch,grip,cd,grounded,touching,playing=false,started=false,t0=0,tNow=0,holding=false;
+let px=0,py=0,invX=1,invY=1,hasMotion=false,hasOri=false,ori={b:0,g:0},base={b:0,g:0},drag={x:0,y:0};
+function reset(){p.set(5,0,0);v.set(0,0,0);yaw=-Math.PI/2;pitch=.15;grip=0;cd=0;started=false;tNow=0;playing=true}
+function toast(t){const e=$('toast');e.textContent=t;e.style.opacity=1;clearTimeout(toast.h);toast.h=setTimeout(()=>e.style.opacity=0,1400)}
+
+function collide(prevY){
+  grounded=false;touching=false;
+  if(p.y<=0){p.y=0;if(v.y<0)v.y=0;grounded=true}
+  for(const b of boxes){
+    if(!(p.x>b.x0-.4&&p.x<b.x1+.4&&p.z>b.z0-.4&&p.z<b.z1+.4))continue;
+    if(p.y<b.top&&p.y+1.7>b.bot){
+      if(prevY>=b.top-.05&&v.y<=0){p.y=b.top;v.y=0;grounded=true;continue}
+      const dl=p.x-(b.x0-.4),dr=b.x1+.4-p.x,df=p.z-(b.z0-.4),db=b.z1+.4-p.z,m=Math.min(dl,dr,df,db);
+      if(m===dl){p.x=b.x0-.4;v.x=Math.min(v.x,0)}
+      else if(m===dr){p.x=b.x1+.4;v.x=Math.max(v.x,0)}
+      else if(m===df){p.z=b.z0-.4;v.z=Math.min(v.z,0)}
+      else{p.z=b.z1+.4;v.z=Math.max(v.z,0)}
+      touching=true;
+    }
+  }
+}
+function doSwing(s){
+  if(!playing||holding||cd>0)return;
+  cd=.3;
+  if(grip<=0){toast('No grip: swing while touching a surface');return}
+  grip=0;if(!started){started=true;t0=performance.now()}
+  const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+  v.x+=fx*7*s;v.z+=fz*7*s;
+  const h=Math.hypot(v.x,v.z);if(h>10){v.x*=10/h;v.z*=10/h}
+  v.y=Math.min(11,Math.max(v.y,0)+8.2*s+Math.sin(pitch)*4*s);
+}
+const dz=x=>Math.sign(x)*Math.max(0,Math.abs(x)-.2)/.8;
+
+// ---- sensors
+function onMotion(e){
+  let m=0;const a=e.acceleration;
+  if(a&&a.x!=null)m=Math.hypot(a.x,a.y,a.z);
+  else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;m=Math.abs(Math.hypot(g.x,g.y,g.z)-9.8)}
+  hasMotion=true;
+  if(m>10)doSwing(Math.min(1.15,Math.max(.6,(m-8)/14)));
+}
+function onOri(e){if(e.beta==null)return;hasOri=true;ori.b=e.beta;ori.g=e.gamma}
+function angle(){return(screen.orientation&&screen.orientation.angle)||window.orientation||0}
+function aimFromTilt(){
+  const db=ori.b-base.b,dg=ori.g-base.g,A=((angle()%360)+360)%360;
+  let x,y;
+  if(A===90){x=db;y=-dg}else if(A===270){x=-db;y=dg}else if(A===180){x=-dg;y=-db}else{x=dg;y=db}
+  px=Math.max(-1,Math.min(1,invX*x/25));py=Math.max(-1,Math.min(1,invY*y/25));
+}
+
+// ---- hold button
+const hb=$('hold'),ptr=$('ptr');
+function hold(on,e){
+  holding=on;hb.classList.toggle('on',on);ptr.style.display=on?'block':'none';
+  if(on){base.b=ori.b;base.g=ori.g;px=py=0;if(e)drag={x:e.clientX,y:e.clientY}}
+}
+hb.addEventListener('pointerdown',e=>{e.preventDefault();try{hb.setPointerCapture(e.pointerId)}catch(_){}hold(true,e)});
+['pointerup','pointercancel','lostpointercapture'].forEach(n=>hb.addEventListener(n,()=>hold(false)));
+hb.addEventListener('pointermove',e=>{ // fallback when the device has no tilt sensor: drag the finger
+  if(holding&&!hasOri){px=Math.max(-1,Math.min(1,invX*(e.clientX-drag.x)/110));py=Math.max(-1,Math.min(1,invY*(e.clientY-drag.y)/110))}
+});
+$('swing').onclick=()=>doSwing(1);
+addEventListener('keydown',e=>{if(e.code==='Space')doSwing(1)});
+$('reset').onclick=()=>reset();
+
+// ---- menu
+$('ix').onclick=e=>{invX*=-1;e.target.textContent='Aim X: '+(invX<0?'inverted':'normal')};
+$('iy').onclick=e=>{invY*=-1;e.target.textContent='Aim Y: '+(invY<0?'inverted':'normal')};
+$('start').onclick=async()=>{
+  try{
+    for(const C of [DeviceMotionEvent,DeviceOrientationEvent])
+      if(C&&typeof C.requestPermission==='function'){const r=await C.requestPermission();if(r!=='granted'){$('note').textContent='Motion permission was denied. You can still play with the test button and finger drag.'}}
+  }catch(_){}
+  addEventListener('devicemotion',onMotion);addEventListener('deviceorientation',onOri);
+  try{await document.documentElement.requestFullscreen()}catch(_){}
+  try{await screen.orientation.lock('landscape')}catch(_){}
+  $('menu').classList.add('hide');reset();
+  setTimeout(()=>{if(!hasMotion)toast('No motion sensor found: use the Swing (test) button')},1500);
+};
+$('again').onclick=()=>{$('win').classList.add('hide');reset()};
+
+// ---- loop
+let last=performance.now();
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(playing){
+    v.y-=18*dt;const py0=p.y;
+    p.addScaledVector(v,dt);collide(py0);
+    const f=Math.exp(-(grounded?7:.25)*dt);v.x*=f;v.z*=f;
+    grip=(grounded||touching)?.25:grip-dt;cd-=dt;
+    if(holding){
+      if(hasOri)aimFromTilt();
+      yaw-=dz(px)*2.2*dt;pitch=Math.max(-1.2,Math.min(1.2,pitch-dz(py)*1.6*dt));
+      ptr.style.left=(innerWidth/2+px*innerWidth*.35)+'px';ptr.style.top=(innerHeight/2+py*innerHeight*.35)+'px';
+    }
+    if(started)tNow=(now-t0)/1000;
+    if(Math.abs(p.x)>200||Math.abs(p.z)>200)reset();
+    if(p.distanceTo(new THREE.Vector3(goal.position.x,goal.position.y-1.6,goal.position.z))<2.4){
+      playing=false;$('wt').textContent='Time: '+tNow.toFixed(1)+' seconds';$('win').classList.remove('hide');
+    }
+    $('ht').textContent=Math.max(0,p.y).toFixed(1);$('tm').textContent=tNow.toFixed(1);
+  }
+  if(goal){goal.position.y+=Math.sin(now/400)*.004;goal.rotation.y+=dt}
+  cam.position.set(p.x,p.y+1.6,p.z);cam.rotation.set(pitch||0,yaw||0,0);
+  R.render(S,cam);
+}
+reset();playing=false;requestAnimationFrame(loop);
+</script></body></html>
